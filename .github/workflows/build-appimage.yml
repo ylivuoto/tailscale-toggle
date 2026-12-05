@@ -3,7 +3,8 @@ name: Build AppImage (Debian Trixie)
 on:
   workflow_dispatch:
   push:
-    branches: [master]
+    branches: [main]
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -30,10 +31,43 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: ./build.sh
 
+      - name: Generate SHA-256 checksum
+        working-directory: dist
+        run: sha256sum toggle-ts-x86_64.AppImage > toggle-ts-x86_64.AppImage.sha256
+
       - name: Upload AppImage
         uses: actions/upload-artifact@v4
         with:
           name: toggle-ts-Trixie-x86_64
-          path: dist/toggle-ts-x86_64.AppImage
+          path: |
+            dist/toggle-ts-x86_64.AppImage
+            dist/toggle-ts-x86_64.AppImage.sha256
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: toggle-ts-Trixie-x86_64
+          path: dist
+
+      - name: Publish GitHub release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          app=toggle-ts-x86_64.AppImage
+          sha256sum --check "$app.sha256"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$app" "$app.sha256" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$app" "$app.sha256" --verify-tag --generate-notes
+          fi
