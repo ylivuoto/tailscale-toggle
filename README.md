@@ -85,14 +85,14 @@ podman run --rm -v "$PWD:/src" -w /src docker.io/library/debian:trixie \
 
 ## GitHub Actions ja julkaisut
 
-Työnkulku `.github/workflows/build-appimage.yml` rakentaa AppImagen Debian Trixie -kontissa, kun `main`-haaraan työnnetään muutoksia. Työnkulun voi käynnistää myös käsin GitHubissa kohdasta **Actions → Build AppImage (Debian Trixie) → Run workflow**.
+Työnkulku `.github/workflows/build-appimage.yml` rakentaa AppImagen Debian Trixie -kontissa automaattisesti vain silloin, kun GitHubiin työnnetään `v`-alkuinen tagi. Tagin pitää osoittaa `main`-haarassa olevaan commitiin. Työnkulun voi käynnistää myös käsin GitHubissa kohdasta **Actions → Build AppImage (Debian Trixie) → Run workflow**.
 
 Onnistuneen ajon **Artifacts**-osioon tallennetaan artefakti `toggle-ts-Trixie-x86_64`, joka sisältää:
 
 - `toggle-ts-x86_64.AppImage`
 - `toggle-ts-x86_64.AppImage.sha256`
 
-Tavallinen `main`-haaran build tuottaa vain Actions-artefaktin. GitHub-julkaisu luodaan työntämällä `v`-alkuinen tagi, esimerkiksi:
+Pelkkä commitin työntäminen `main`-haaraan ei käynnistä työnkulkua. GitHub-julkaisu luodaan työntämällä `v`-alkuinen tagi, esimerkiksi:
 
 ```sh
 git tag v0.1.0
