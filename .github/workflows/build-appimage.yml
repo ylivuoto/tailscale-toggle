@@ -1,0 +1,39 @@
+name: Build AppImage (Debian Trixie)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            git build-essential cargo rustc pkg-config libgtk-4-dev libadwaita-1-dev \
+            ca-certificates curl file desktop-file-utils squashfs-tools
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: ./build.sh
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: toggle-ts-Trixie-x86_64
+          path: dist/toggle-ts-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0

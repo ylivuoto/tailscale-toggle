@@ -1,0 +1,97 @@
+#!/bin/bash
+set -e
+umask 077
+
+APPDIR="$(dirname "$(readlink -f "$0")")"
+BIN="$APPDIR/usr/bin"
+case "${1:-}" in
+    "") exec "$BIN/toggle-ts" "$APPDIR/AppRun" ;;
+    --cli) gui_session=false ;;
+    --gui-session) gui_session=true ;;
+    *) printf 'Usage: %s [--cli]\n' "${0##*/}" >&2; exit 2 ;;
+esac
+
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn"
+SOCKET="$DATA/tailscaled.sock"
+
+mkdir -p "$DATA"
+chmod 700 "$DATA"
+
+exec 9>"$DATA/session.lock"
+flock -n 9 || {
+    echo "[VIRHE] Tailscale on jo käynnissä."
+    exit 1
+}
+
+PID=""
+UP_PID=""
+
+cleanup() {
+    trap - EXIT INT TERM HUP
+
+    echo
+    echo "[INFO] Katkaistaan Tailscale-yhteys..."
+
+    if [ -n "$UP_PID" ]; then
+        kill "$UP_PID" 2>/dev/null || true
+        wait "$UP_PID" 2>/dev/null || true
+    fi
+
+    if [ -n "$PID" ]; then
+        kill -TERM "$PID" 2>/dev/null || true
+        wait "$PID" 2>/dev/null || true
+    fi
+
+    echo "[INFO] Tailscale-yhteys katkaistu."
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+echo "[INFO] Käynnistetään Tailscale..."
+if "$gui_session"; then
+    echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
+    "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
+        > "$DATA/tailscaled.log" 2>&1 &
+else
+    echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
+    "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
+        > >(tee "$DATA/tailscaled.log") 2>&1 &
+fi
+PID=$!
+
+for i in {1..100}; do
+    [ -S "$SOCKET" ] && break
+    kill -0 "$PID" || exit 1
+    sleep 0.1
+done
+
+if [ ! -S "$SOCKET" ]; then
+    echo "[VIRHE] Tailscalen käynnistäminen epäonnistui."
+    exit 1
+fi
+
+echo "[INFO] Yhdistetään Tailscale-verkkoon..."
+echo "[INFO] Tunnistaudu tarvittaessa kirjautumislinkistä."
+
+"$BIN/tailscale" --socket="$SOCKET" up \
+    --accept-dns=false \
+    --accept-routes=false \
+    --ssh=false \
+    --timeout=5m &
+
+UP_PID=$!
+wait "$UP_PID"
+UP_PID=""
+
+ip=$("$BIN/tailscale" --socket="$SOCKET" ip -4)
+if "$gui_session"; then
+    printf 'TS_CONNECTED=%s\n' "$ip"
+else
+    printf '\nYhdistetty Tailscale-verkkoon.\nTailscale-IP-osoite: %s\n\n' "$ip"
+    echo "Katkaise yhteys painamalla Ctrl+C."
+fi
+
+wait "$PID"

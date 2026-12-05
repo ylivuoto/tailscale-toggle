@@ -1,0 +1,11 @@
+# Build output and locally downloaded dependencies
+/dist/
+/target/
+/*.AppImage
+/*.AppImage.zsync
+/tailscale_*_amd64.tgz
+/tailscale_*_amd64/
+
+# Binaries copied into the AppDir by older manual builds
+/toggle-ts.AppDir/usr/bin/tailscale
+/toggle-ts.AppDir/usr/bin/tailscaled
