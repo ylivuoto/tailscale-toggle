@@ -83,20 +83,15 @@ podman run --rm -v "$PWD:/src" -w /src docker.io/library/debian:trixie \
   '
 ```
 
-## GitHub Actions ja julkaisut
+## Julkaisut
 
-Työnkulku `.github/workflows/build-appimage.yml` rakentaa AppImagen Debian Trixie -kontissa automaattisesti vain silloin, kun GitHubiin työnnetään `v`-alkuinen tagi. Tagin pitää osoittaa `main`-haarassa olevaan commitiin. Työnkulun voi käynnistää myös käsin GitHubissa kohdasta **Actions → Build AppImage (Debian Trixie) → Run workflow**.
-
-Onnistuneen ajon **Artifacts**-osioon tallennetaan artefakti `toggle-ts-Trixie-x86_64`, joka sisältää:
+Valmiit versiot julkaistaan projektin GitHub-julkaisuissa. Julkaisun **Assets**-osiosta voi ladata AppImagen sekä sitä vastaavan SHA-256-tarkistussumman:
 
 - `toggle-ts-x86_64.AppImage`
 - `toggle-ts-x86_64.AppImage.sha256`
 
-Pelkkä commitin työntäminen `main`-haaraan ei käynnistä työnkulkua. GitHub-julkaisu luodaan työntämällä `v`-alkuinen tagi, esimerkiksi:
+Latauksen eheyden voi tarkistaa samassa hakemistossa komennolla:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+sha256sum --check toggle-ts-x86_64.AppImage.sha256
 ```
-
-Tagin työnkulku luo vastaavan GitHub-julkaisun ja lisää AppImagen sekä sen SHA-256-tarkistussumman julkaisun **Assets**-osioon. Sovellus kannattaa testata Debian 13:ssa ennen julkaisutagin luomista.
