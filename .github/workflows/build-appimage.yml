@@ -29,7 +29,8 @@ jobs:
       - name: Verify tagged commit is on main
         if: github.ref_type == 'tag'
         run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || {
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || {
             echo "Release tags must point to a commit on main." >&2
             exit 1
           }
