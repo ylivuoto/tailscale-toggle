@@ -39,6 +39,37 @@ Sovellusta voi käyttää myös ilman graafista käyttöliittymää:
 
 Katkaise yhteys painamalla Ctrl+C. Komentorivitila ei tarvitse GTK 4:ää eikä libadwaitaa.
 
+### Tailscale-komennot ja SSH
+
+Kun yhteys on käynnissä graafisessa käyttöliittymässä tai `--cli`-tilassa, AppImagen sisäistä Tailscale-komentoa voi käyttää saman käyttäjätilan socketin kautta:
+
+```sh
+./toggle-ts-x86_64.AppImage --tailscale status
+./toggle-ts-x86_64.AppImage --tailscale ping 100.x.x.x
+```
+
+`--tailscale` ei käynnistä uutta `tailscaled`-prosessia. Se välittää komennon jo käynnissä olevalle toggle-ts-istunnolle.
+
+Koska Tailscale toimii käyttäjätilassa ilman tavallista TUN-verkkolaitetta, SSH-yhteys voidaan muodostaa `tailscale nc` -komennon kautta:
+
+```sh
+ssh -o 'ProxyCommand=~/Applications/toggle-ts-x86_64.AppImage --tailscale nc %h %p' \
+  käyttäjä@100.x.x.x
+```
+
+Pysyvän SSH-pikavalinnan voi lisätä tiedostoon `~/.ssh/config`:
+
+```sshconfig
+Host puavo-remote
+    HostName 100.x.x.x
+    User käyttäjä
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ProxyCommand ~/Applications/toggle-ts-x86_64.AppImage --tailscale nc %h %p
+```
+
+Tämän jälkeen yhteys avataan komennolla `ssh puavo-remote`. AppImagen polku, käyttäjätunnus, IP-osoite ja avaintiedosto pitää vaihtaa omaa ympäristöä vastaaviksi. Nykyinen `--ssh=false` jättää SSH-tunnistautumisen kohdekoneen OpenSSH-palvelimen hoidettavaksi.
+
 Tailscalen tila ja lokit tallennetaan hakemistoon:
 
 ```text
