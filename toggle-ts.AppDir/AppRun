@@ -4,15 +4,29 @@ umask 077
 
 APPDIR="$(dirname "$(readlink -f "$0")")"
 BIN="$APPDIR/usr/bin"
-case "${1:-}" in
-    "") exec "$BIN/toggle-ts" "$APPDIR/AppRun" ;;
-    --cli) gui_session=false ;;
-    --gui-session) gui_session=true ;;
-    *) printf 'Usage: %s [--cli]\n' "${0##*/}" >&2; exit 2 ;;
-esac
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn"
 SOCKET="$DATA/tailscaled.sock"
+
+case "${1:-}" in
+    "")
+        exec "$BIN/toggle-ts" "$APPDIR/AppRun"
+        ;;
+    --tailscale)
+        shift
+        exec "$BIN/tailscale" --socket="$SOCKET" "$@"
+        ;;
+    --cli)
+        gui_session=false
+        ;;
+    --gui-session)
+        gui_session=true
+        ;;
+    *)
+        printf 'Usage: %s [--cli | --tailscale COMMAND]\n' "${0##*/}" >&2
+        exit 2
+        ;;
+esac
 
 mkdir -p "$DATA"
 chmod 700 "$DATA"
