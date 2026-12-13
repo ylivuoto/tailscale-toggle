@@ -1,6 +1,6 @@
 # toggle-ts
 
-**toggle-ts** on Debian 13 Trixielle (x86-64) tarkoitettu Tailscale-AppImage. Se käynnistää Tailscalen käyttäjätilassa, joten järjestelmään ei tarvitse asentaa tai ottaa käyttöön erillistä `tailscaled`-palvelua.
+**toggle-ts** on Debian 13 Trixielle (x86-64) tarkoitettu Tailscale-AppImage. Oletuksena se käynnistää Tailscalen eristetyssä userspace-tilassa, joten järjestelmään ei tarvitse asentaa tai ottaa käyttöön erillistä `tailscaled`-palvelua. Tukihenkilön koneella sovellus voidaan konfiguroida admin-tilaan, jolloin Tailnet näkyy suoraan käyttöjärjestelmälle ja tavalliset SSH- ja RustDesk-yhteydet toimivat Tailscale-IP-osoitteisiin.
 
 Graafinen käyttöliittymä on tehty Rustilla, GTK 4:llä ja libadwaitalla. Yhteys muodostetaan ja katkaistaan yhdellä kytkimellä. Sovellus näyttää myös Tailscalen IPv4-osoitteen ja avaa tarvittaessa kirjautumissivun selaimessa. Ikkunan sulkeminen katkaisee yhteyden.
 
@@ -20,6 +20,7 @@ AppImage on tarkoitettu 64-bittiselle Debian 13:lle. Kohdekoneessa tarvitaan:
 - AppImage/FUSE-tuki
 - `flock` paketista `util-linux`
 - selain Tailscaleen kirjautumista varten
+- admin-tilassa lisäksi `pkexec` ja toimiva polkit-tunnistautumisagentti
 
 Rustia tai järjestelmänlaajuista Tailscale-asennusta ei tarvita.
 
@@ -39,7 +40,33 @@ Sovellusta voi käyttää myös ilman graafista käyttöliittymää:
 
 Katkaise yhteys painamalla Ctrl+C. Komentorivitila ei tarvitse GTK 4:ää eikä libadwaitaa.
 
-### Tailscale-komennot ja SSH
+### Asiakas- ja admin-tila
+
+Asiakaskoneella erillistä konfiguraatiota ei tarvita. Tailscale toimii userspace-tilassa eikä lisää Tailnet-reittejä käyttöjärjestelmän verkkopinoon.
+
+Tukihenkilön koneella admin-tila otetaan käyttöön tiedostolla `/etc/toggle-ts/config`:
+
+```yaml
+admin: true
+```
+
+Asennus:
+
+```sh
+sudo install -d -m 755 /etc/toggle-ts
+sudo install -m 644 toggle-ts-admin.conf /etc/toggle-ts/config
+```
+
+Admin-tila pyytää käynnistettäessä järjestelmänvalvojan oikeudet polkitin kautta. Se luo normaalin `tailscale0`-verkkoliitännän ja käyttöjärjestelmän reitit. Tämän jälkeen esimerkiksi seuraavat toimivat suoraan ilman socket- tai proxy-asetuksia:
+
+```sh
+ssh käyttäjä@100.x.x.x
+# RustDeskissa kohteeksi asiakkaan 100.x.x.x-osoite
+```
+
+Admin-tilan tila säilytetään hakemistossa `/var/lib/toggle-ts/<uid>`. Yhteys ja väliaikainen järjestelmätason `tailscaled` suljetaan, kun sovelluksen yhteys katkaistaan. Admin-tilaa ei pidä ottaa käyttöön asiakaskoneella.
+
+### Tailscale-komennot ja SSH userspace-tilassa
 
 Kun yhteys on käynnissä graafisessa käyttöliittymässä tai `--cli`-tilassa, AppImagen sisäistä Tailscale-komentoa voi käyttää saman käyttäjätilan socketin kautta:
 
@@ -50,7 +77,7 @@ Kun yhteys on käynnissä graafisessa käyttöliittymässä tai `--cli`-tilassa,
 
 `--tailscale` ei käynnistä uutta `tailscaled`-prosessia. Se välittää komennon jo käynnissä olevalle toggle-ts-istunnolle.
 
-Koska Tailscale toimii käyttäjätilassa ilman tavallista TUN-verkkolaitetta, SSH-yhteys voidaan muodostaa `tailscale nc` -komennon kautta:
+Ilman admin-konfiguraatiota Tailscale toimii käyttäjätilassa ilman tavallista TUN-verkkolaitetta. Tällöin SSH-yhteys voidaan muodostaa `tailscale nc` -komennon kautta:
 
 ```sh
 ssh -o 'ProxyCommand=~/Applications/toggle-ts-x86_64.AppImage --tailscale nc %h %p' \
@@ -70,7 +97,7 @@ Host tailscale-remote
 
 Tämän jälkeen yhteys avataan komennolla `ssh tailscale-remote`. AppImagen polku, käyttäjätunnus, IP-osoite ja avaintiedosto pitää vaihtaa omaa ympäristöä vastaaviksi. Nykyinen `--ssh=false` jättää SSH-tunnistautumisen kohdekoneen OpenSSH-palvelimen hoidettavaksi.
 
-Tailscalen tila ja lokit tallennetaan hakemistoon:
+Userspace-tilan Tailscale-tila ja kaikkien tilojen käyttäjäkohtaiset lokit tallennetaan hakemistoon:
 
 ```text
 ${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn
@@ -120,6 +147,7 @@ Valmiit versiot julkaistaan projektin GitHub-julkaisuissa. Julkaisun **Assets**-
 
 - `toggle-ts-x86_64.AppImage`
 - `toggle-ts-x86_64.AppImage.sha256`
+- `toggle-ts-admin.conf` (vain tukihenkilön koneelle)
 
 Latauksen eheyden voi tarkistaa samassa hakemistossa komennolla:
 
