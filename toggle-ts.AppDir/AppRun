@@ -6,7 +6,33 @@ APPDIR="$(dirname "$(readlink -f "$0")")"
 BIN="$APPDIR/usr/bin"
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn"
-SOCKET="$DATA/tailscaled.sock"
+CONFIG="${TOGGLE_TS_CONFIG:-/etc/toggle-ts/config}"
+ADMIN=false
+
+if [ -f "$CONFIG" ]; then
+    if ! ADMIN=$(awk '
+        BEGIN { value = "false"; seen = 0 }
+        {
+            sub(/[[:space:]]*#.*/, "")
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            if ($0 == "") next
+            if (seen || $0 !~ /^admin[[:space:]]*:[[:space:]]*(true|false)$/) exit 2
+            value = ($0 ~ /true$/) ? "true" : "false"
+            seen = 1
+        }
+        END { print value }
+    ' "$CONFIG"); then
+        echo "[VIRHE] Virheellinen konfiguraatio: $CONFIG" >&2
+        exit 2
+    fi
+fi
+
+if "$ADMIN"; then
+    RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/toggle-ts"
+    SOCKET="$RUNTIME/tailscaled.sock"
+else
+    SOCKET="$DATA/tailscaled.sock"
+fi
 
 case "${1:-}" in
     "")
@@ -39,6 +65,7 @@ flock -n 9 || {
 
 PID=""
 UP_PID=""
+CONTROL=""
 
 cleanup() {
     trap - EXIT INT TERM HUP
@@ -51,8 +78,14 @@ cleanup() {
         wait "$UP_PID" 2>/dev/null || true
     fi
 
+    if [ -n "$CONTROL" ]; then
+        rm -f -- "$CONTROL"
+    fi
+
     if [ -n "$PID" ]; then
-        kill -TERM "$PID" 2>/dev/null || true
+        if ! "$ADMIN"; then
+            kill -TERM "$PID" 2>/dev/null || true
+        fi
         wait "$PID" 2>/dev/null || true
     fi
 
@@ -65,14 +98,40 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 echo "[INFO] Käynnistetään Tailscale..."
-if "$gui_session"; then
-    echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
-    "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
-        > "$DATA/tailscaled.log" 2>&1 &
+if "$ADMIN"; then
+    if [ "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" != "/run/user/$(id -u)" ]; then
+        echo "[VIRHE] Admin-tila vaatii normaalin XDG_RUNTIME_DIR-hakemiston." >&2
+        exit 1
+    fi
+    command -v pkexec >/dev/null || {
+        echo "[VIRHE] Admin-tila vaatii pkexec-komennon (polkit)." >&2
+        exit 1
+    }
+    mkdir -p "$RUNTIME"
+    chmod 700 "$RUNTIME"
+    rm -f -- "$SOCKET"
+    CONTROL="$RUNTIME/session-$$"
+    : > "$CONTROL"
+    echo "[INFO] Admin-tila: Tailscale näkyy käyttöjärjestelmän verkkona."
+    if "$gui_session"; then
+        echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
+        pkexec "$BIN/toggle-ts-admin" "$(id -u)" "$RUNTIME" "$CONTROL" \
+            > "$DATA/tailscaled.log" 2>&1 &
+    else
+        echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
+        pkexec "$BIN/toggle-ts-admin" "$(id -u)" "$RUNTIME" "$CONTROL" \
+            > >(tee "$DATA/tailscaled.log") 2>&1 &
+    fi
 else
-    echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
-    "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
-        > >(tee "$DATA/tailscaled.log") 2>&1 &
+    if "$gui_session"; then
+        echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
+        "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
+            > "$DATA/tailscaled.log" 2>&1 &
+    else
+        echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
+        "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
+            > >(tee "$DATA/tailscaled.log") 2>&1 &
+    fi
 fi
 PID=$!
 

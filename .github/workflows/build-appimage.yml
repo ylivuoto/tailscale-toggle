@@ -41,6 +41,7 @@ jobs:
           path: |
             dist/toggle-ts-x86_64.AppImage
             dist/toggle-ts-x86_64.AppImage.sha256
+            dist/toggle-ts-admin.conf
           if-no-files-found: error
           compression-level: 0
 
@@ -64,9 +65,10 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           app=toggle-ts-x86_64.AppImage
+          config=toggle-ts-admin.conf
           sha256sum --check "$app.sha256"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$app" "$app.sha256" --clobber
+            gh release upload "$RELEASE_TAG" "$app" "$app.sha256" "$config" --clobber
           else
-            gh release create "$RELEASE_TAG" "$app" "$app.sha256" --verify-tag --generate-notes
+            gh release create "$RELEASE_TAG" "$app" "$app.sha256" "$config" --verify-tag --generate-notes
           fi

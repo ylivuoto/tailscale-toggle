@@ -12,6 +12,7 @@ output=toggle-ts-x86_64.AppImage
 source_appdir=toggle-ts.AppDir
 
 bash -n "$source_appdir/AppRun"
+bash -n "$source_appdir/usr/bin/toggle-ts-admin"
 mkdir -p dist
 work=$(mktemp -d "$PWD/dist/.build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -40,6 +41,7 @@ fetch "https://github.com/AppImage/type2-runtime/releases/download/$runtime_vers
     "$work/runtime-x86_64" 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 install -m 755 "$source_appdir/AppRun" "$appdir/AppRun"
+install -m 755 "$source_appdir/usr/bin/toggle-ts-admin" "$appdir/usr/bin/toggle-ts-admin"
 install -m 644 "$source_appdir/local.toggle_ts.ToggleTs.desktop" "$source_appdir/toggle-ts.svg" "$appdir/"
 tar -xzf "$work/tailscale.tgz" -C "$work" \
     "$tailscale_name/tailscale" "$tailscale_name/tailscaled"
@@ -49,4 +51,5 @@ chmod +x "$work/appimagetool.AppImage"
 ARCH=x86_64 "$work/appimagetool.AppImage" --runtime-file "$work/runtime-x86_64" \
     "$appdir" "$work/$output"
 mv -f -- "$work/$output" "dist/$output"
-printf 'Built dist/%s\n' "$output"
+install -m 644 toggle-ts-admin.conf dist/toggle-ts-admin.conf
+printf 'Built dist/%s and dist/toggle-ts-admin.conf\n' "$output"
