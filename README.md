@@ -42,20 +42,29 @@ Katkaise yhteys painamalla Ctrl+C. Komentorivitila ei tarvitse GTK 4:ää eikä 
 
 ### Asiakas- ja admin-tila
 
-Asiakaskoneella erillistä konfiguraatiota ei tarvita. Tailscale toimii userspace-tilassa eikä lisää Tailnet-reittejä käyttöjärjestelmän verkkopinoon.
+Asiakaskoneella erillistä konfiguraatiota ei tarvita. Tailscale toimii userspace-tilassa eikä lisää Tailnet-reittejä käyttöjärjestelmän verkkopinoon. Sovellus julkaisee Tailnetiin TCP-välitykset paikallisille RustDesk- (`127.0.0.1:21118`) ja SSH-palveluille (`127.0.0.1:22`) Tailscale Serven kautta.
 
-Tukihenkilön koneella admin-tila otetaan käyttöön tiedostolla `/etc/toggle-ts/config`:
+Tukihenkilön koneella admin-tila otetaan käyttöön minimaalisella konfiguraatiolla:
 
 ```yaml
 admin: true
 ```
 
-Asennus:
+Konfiguraatio etsitään tässä järjestyksessä:
+
+1. `TOGGLE_TS_CONFIG`-ympäristömuuttujan osoittama tiedosto
+2. `${XDG_CONFIG_HOME:-$HOME/.config}/toggle-ts/config`
+3. AppImagen vieressä oleva `toggle-ts-admin.conf`
+4. `/etc/toggle-ts/config`
+
+Käyttäjäympäristössä tiedoston voi siis asentaa ilman `/etc`-hakemiston muokkaamista:
 
 ```sh
-sudo install -d -m 755 /etc/toggle-ts
-sudo install -m 644 toggle-ts-admin.conf /etc/toggle-ts/config
+mkdir -p ~/.config/toggle-ts
+install -m 600 toggle-ts-admin.conf ~/.config/toggle-ts/config
 ```
+
+Vaihtoehtoisesti `toggle-ts-admin.conf` voidaan sijoittaa samaan hakemistoon AppImagen kanssa.
 
 Admin-tila pyytää käynnistettäessä järjestelmänvalvojan oikeudet polkitin kautta. Se luo normaalin `tailscale0`-verkkoliitännän ja käyttöjärjestelmän reitit. Tämän jälkeen esimerkiksi seuraavat toimivat suoraan ilman socket- tai proxy-asetuksia:
 
@@ -75,7 +84,11 @@ Kun yhteys on käynnissä graafisessa käyttöliittymässä tai `--cli`-tilassa,
 ./toggle-ts-x86_64.AppImage --tailscale ping 100.x.x.x
 ```
 
-`--tailscale` ei käynnistä uutta `tailscaled`-prosessia. Se välittää komennon jo käynnissä olevalle toggle-ts-istunnolle.
+`--tailscale` ei käynnistä uutta `tailscaled`-prosessia. Se välittää komennon jo käynnissä olevalle toggle-ts-istunnolle. Istunnon voi sulkea turvallisesti myös toisesta prosessista komennolla:
+
+```sh
+./toggle-ts-x86_64.AppImage --stop
+```
 
 Ilman admin-konfiguraatiota Tailscale toimii käyttäjätilassa ilman tavallista TUN-verkkolaitetta. Tällöin SSH-yhteys voidaan muodostaa `tailscale nc` -komennon kautta:
 

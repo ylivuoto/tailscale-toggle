@@ -6,8 +6,18 @@ APPDIR="$(dirname "$(readlink -f "$0")")"
 BIN="$APPDIR/usr/bin"
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn"
-CONFIG="${TOGGLE_TS_CONFIG:-/etc/toggle-ts/config}"
+PIDFILE="$DATA/session.pid"
 ADMIN=false
+
+if [ -n "${TOGGLE_TS_CONFIG:-}" ]; then
+    CONFIG="$TOGGLE_TS_CONFIG"
+elif [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/toggle-ts/config" ]; then
+    CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/toggle-ts/config"
+elif [ -n "${APPIMAGE:-}" ] && [ -f "$(dirname "$(readlink -f "$APPIMAGE")")/toggle-ts-admin.conf" ]; then
+    CONFIG="$(dirname "$(readlink -f "$APPIMAGE")")/toggle-ts-admin.conf"
+else
+    CONFIG="/etc/toggle-ts/config"
+fi
 
 if [ -f "$CONFIG" ]; then
     if ! ADMIN=$(awk '
@@ -34,6 +44,30 @@ else
     SOCKET="$DATA/tailscaled.sock"
 fi
 
+stop_session() {
+    [ -f "$PIDFILE" ] || return 0
+    pid=$(cat "$PIDFILE" 2>/dev/null || true)
+    case "$pid" in
+        ''|*[!0-9]*) rm -f -- "$PIDFILE"; return 0 ;;
+    esac
+    if [ ! -d "/proc/$pid" ]; then
+        rm -f -- "$PIDFILE"
+        return 0
+    fi
+    owner=$(stat -c %u "/proc/$pid" 2>/dev/null || true)
+    if [ "$owner" != "$(id -u)" ] || ! tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q '/AppRun'; then
+        echo "[VIRHE] Tallennettu istuntoprosessi ei ole toggle-ts." >&2
+        return 1
+    fi
+    kill -TERM "$pid"
+    for _ in {1..100}; do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    echo "[VIRHE] Vanha Tailscale-istunto ei sulkeutunut." >&2
+    return 1
+}
+
 case "${1:-}" in
     "")
         exec "$BIN/toggle-ts" "$APPDIR/AppRun"
@@ -42,6 +76,11 @@ case "${1:-}" in
         shift
         exec "$BIN/tailscale" --socket="$SOCKET" "$@"
         ;;
+    --stop)
+        mkdir -p "$DATA"
+        stop_session
+        exit
+        ;;
     --cli)
         gui_session=false
         ;;
@@ -49,11 +88,12 @@ case "${1:-}" in
         gui_session=true
         ;;
     *)
-        printf 'Usage: %s [--cli | --tailscale COMMAND]\n' "${0##*/}" >&2
+        printf 'Usage: %s [--cli | --stop | --tailscale COMMAND]\n' "${0##*/}" >&2
         exit 2
         ;;
 esac
 
+PARENT_PID=$PPID
 mkdir -p "$DATA"
 chmod 700 "$DATA"
 
@@ -62,6 +102,7 @@ flock -n 9 || {
     echo "[VIRHE] Tailscale on jo käynnissä."
     exit 1
 }
+printf '%s\n' "$$" > "$PIDFILE"
 
 PID=""
 UP_PID=""
@@ -78,6 +119,13 @@ cleanup() {
         wait "$UP_PID" 2>/dev/null || true
     fi
 
+    if [ -S "$SOCKET" ]; then
+        if ! "$ADMIN"; then
+            "$BIN/tailscale" --socket="$SOCKET" serve reset >/dev/null 2>&1 || true
+        fi
+        "$BIN/tailscale" --socket="$SOCKET" down >/dev/null 2>&1 || true
+    fi
+
     if [ -n "$CONTROL" ]; then
         rm -f -- "$CONTROL"
     fi
@@ -87,6 +135,10 @@ cleanup() {
             kill -TERM "$PID" 2>/dev/null || true
         fi
         wait "$PID" 2>/dev/null || true
+    fi
+
+    if [ "$(cat "$PIDFILE" 2>/dev/null || true)" = "$$" ]; then
+        rm -f -- "$PIDFILE"
     fi
 
     echo "[INFO] Tailscale-yhteys katkaistu."
@@ -159,6 +211,12 @@ UP_PID=$!
 wait "$UP_PID"
 UP_PID=""
 
+if ! "$ADMIN"; then
+    echo "[INFO] Avataan Tailnetiin RustDesk- ja SSH-välitykset..."
+    "$BIN/tailscale" --socket="$SOCKET" serve --yes --bg --tcp=21118 tcp://127.0.0.1:21118
+    "$BIN/tailscale" --socket="$SOCKET" serve --yes --bg --tcp=22 tcp://127.0.0.1:22
+fi
+
 ip=$("$BIN/tailscale" --socket="$SOCKET" ip -4)
 if "$gui_session"; then
     printf 'TS_CONNECTED=%s\n' "$ip"
@@ -167,4 +225,11 @@ else
     echo "Katkaise yhteys painamalla Ctrl+C."
 fi
 
+while kill -0 "$PID" 2>/dev/null; do
+    if [ "$PARENT_PID" -gt 1 ] && ! kill -0 "$PARENT_PID" 2>/dev/null; then
+        echo "[INFO] Käynnistänyt sovellus sulkeutui."
+        exit 0
+    fi
+    sleep 0.5
+done
 wait "$PID"
