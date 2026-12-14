@@ -81,6 +81,14 @@ case "${1:-}" in
         stop_session
         exit
         ;;
+    --admin-daemon)
+        shift
+        if [ "$#" -ne 3 ]; then
+            echo "Virheelliset admin-daemonin argumentit." >&2
+            exit 2
+        fi
+        exec "$BIN/toggle-ts-admin" "$@"
+        ;;
     --cli)
         gui_session=false
         ;;
@@ -165,14 +173,19 @@ if "$ADMIN"; then
     CONTROL="$RUNTIME/session-$$"
     : > "$CONTROL"
     echo "[INFO] Admin-tila: Tailscale näkyy käyttöjärjestelmän verkkona."
+    # Root cannot normally enter a user-mounted AppImage FUSE directory. Start
+    # the original AppImage with pkexec so it gets its own root-visible mount.
+    if [ -n "${APPIMAGE:-}" ]; then
+        ADMIN_COMMAND=("$(readlink -f "$APPIMAGE")" --admin-daemon "$(id -u)" "$RUNTIME" "$CONTROL")
+    else
+        ADMIN_COMMAND=("$BIN/toggle-ts-admin" "$(id -u)" "$RUNTIME" "$CONTROL")
+    fi
     if "$gui_session"; then
         echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
-        pkexec "$BIN/toggle-ts-admin" "$(id -u)" "$RUNTIME" "$CONTROL" \
-            > "$DATA/tailscaled.log" 2>&1 &
+        pkexec "${ADMIN_COMMAND[@]}" > "$DATA/tailscaled.log" 2>&1 &
     else
         echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
-        pkexec "$BIN/toggle-ts-admin" "$(id -u)" "$RUNTIME" "$CONTROL" \
-            > >(tee "$DATA/tailscaled.log") 2>&1 &
+        pkexec "${ADMIN_COMMAND[@]}" > >(tee "$DATA/tailscaled.log") 2>&1 &
     fi
 else
     if "$gui_session"; then
@@ -189,7 +202,14 @@ PID=$!
 
 for i in {1..100}; do
     [ -S "$SOCKET" ] && break
-    kill -0 "$PID" || exit 1
+    if ! kill -0 "$PID" 2>/dev/null; then
+        wait "$PID" 2>/dev/null || true
+        echo "[VIRHE] Tailscale-prosessi sulkeutui käynnistyksen aikana." >&2
+        if "$gui_session" && [ -s "$DATA/tailscaled.log" ]; then
+            tail -40 "$DATA/tailscaled.log" >&2
+        fi
+        exit 1
+    fi
     sleep 0.1
 done
 
