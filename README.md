@@ -1,6 +1,6 @@
 # toggle-ts
 
-**toggle-ts** on Debian 13 Trixielle (x86-64) tarkoitettu Tailscale-AppImage. Oletuksena se käynnistää Tailscalen eristetyssä userspace-tilassa, joten järjestelmään ei tarvitse asentaa tai ottaa käyttöön erillistä `tailscaled`-palvelua. Tukihenkilön koneella sovellus voidaan konfiguroida admin-tilaan, jolloin Tailnet näkyy suoraan käyttöjärjestelmälle ja tavalliset SSH- ja RustDesk-yhteydet toimivat Tailscale-IP-osoitteisiin.
+**toggle-ts** on Debian 13 Trixielle (x86-64) tarkoitettu Tailscale-AppImage. Se käynnistää Tailscalen aina eristetyssä userspace-tilassa, joten järjestelmään ei tarvitse asentaa palvelua eikä käyttäjällä tarvitse olla sudo-oikeuksia. Tukihenkilön admin-tila avaa paikallisen SOCKS5-välityspalvelimen RustDesk- ja SSH-yhteyksiä varten.
 
 Graafinen käyttöliittymä on tehty Rustilla, GTK 4:llä ja libadwaitalla. Yhteys muodostetaan ja katkaistaan yhdellä kytkimellä. Sovellus näyttää myös Tailscalen IPv4-osoitteen ja avaa tarvittaessa kirjautumissivun selaimessa. Ikkunan sulkeminen katkaisee yhteyden.
 
@@ -20,7 +20,6 @@ AppImage on tarkoitettu 64-bittiselle Debian 13:lle. Kohdekoneessa tarvitaan:
 - AppImage/FUSE-tuki
 - `flock` paketista `util-linux`
 - selain Tailscaleen kirjautumista varten
-- admin-tilassa lisäksi `pkexec` ja toimiva polkit-tunnistautumisagentti
 
 Rustia tai järjestelmänlaajuista Tailscale-asennusta ei tarvita.
 
@@ -66,14 +65,21 @@ install -m 600 toggle-ts-admin.conf ~/.config/toggle-ts/config
 
 Vaihtoehtoisesti `toggle-ts-admin.conf` voidaan sijoittaa samaan hakemistoon AppImagen kanssa.
 
-Admin-tila pyytää käynnistettäessä järjestelmänvalvojan oikeudet polkitin kautta. Se luo normaalin `tailscale0`-verkkoliitännän ja käyttöjärjestelmän reitit. Tämän jälkeen esimerkiksi seuraavat toimivat suoraan ilman socket- tai proxy-asetuksia:
+Admin-tila ei käytä `sudo`- tai polkit-oikeuksia eikä luo TUN-verkkoliitäntää. Se avaa vain localhostiin sidotun SOCKS5-palvelimen:
 
-```sh
-ssh käyttäjä@100.x.x.x
-# RustDeskissa kohteeksi asiakkaan 100.x.x.x-osoite
+```text
+socks5://127.0.0.1:1055
 ```
 
-Admin-tilan tila säilytetään hakemistossa `/var/lib/toggle-ts/<uid>`. Yhteys ja väliaikainen järjestelmätason `tailscaled` suljetaan, kun sovelluksen yhteys katkaistaan. Admin-tilaa ei pidä ottaa käyttöön asiakaskoneella.
+Määritä tukihenkilön RustDeskissa **Settings → Network → Proxy** -osoitteeksi `socks5://127.0.0.1:1055`. Käyttäjätunnus ja salasana jätetään tyhjiksi. Tämän jälkeen RustDeskin kohteeksi voidaan antaa asiakkaan Tailscale-IP-osoite.
+
+SSH voidaan ohjata saman välityspalvelimen kautta esimerkiksi OpenBSD:n `nc`-komennolla:
+
+```sh
+ssh -o 'ProxyCommand=nc -X 5 -x 127.0.0.1:1055 %h %p' käyttäjä@100.x.x.x
+```
+
+Koska toteutus on userspace-pohjainen, Tailnet ei näy käyttöjärjestelmän tavallisena verkkoliitäntänä. Tämä on sudo-oikeudettoman toteutuksen rajoitus.
 
 ### Tailscale-komennot ja SSH userspace-tilassa
 
@@ -110,7 +116,7 @@ Host tailscale-remote
 
 Tämän jälkeen yhteys avataan komennolla `ssh tailscale-remote`. AppImagen polku, käyttäjätunnus, IP-osoite ja avaintiedosto pitää vaihtaa omaa ympäristöä vastaaviksi. Nykyinen `--ssh=false` jättää SSH-tunnistautumisen kohdekoneen OpenSSH-palvelimen hoidettavaksi.
 
-Userspace-tilan Tailscale-tila ja kaikkien tilojen käyttäjäkohtaiset lokit tallennetaan hakemistoon:
+Tailscalen pysyvä node-identiteetti ja käyttäjäkohtaiset lokit tallennetaan hakemistoon:
 
 ```text
 ${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn

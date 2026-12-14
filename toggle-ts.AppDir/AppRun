@@ -37,12 +37,8 @@ if [ -f "$CONFIG" ]; then
     fi
 fi
 
-if "$ADMIN"; then
-    RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/toggle-ts"
-    SOCKET="$RUNTIME/tailscaled.sock"
-else
-    SOCKET="$DATA/tailscaled.sock"
-fi
+SOCKET="$DATA/tailscaled.sock"
+SOCKS5_ADDRESS="127.0.0.1:1055"
 
 stop_session() {
     [ -f "$PIDFILE" ] || return 0
@@ -81,14 +77,6 @@ case "${1:-}" in
         stop_session
         exit
         ;;
-    --admin-daemon)
-        shift
-        if [ "$#" -ne 3 ]; then
-            echo "Virheelliset admin-daemonin argumentit." >&2
-            exit 2
-        fi
-        exec "$BIN/toggle-ts-admin" "$@"
-        ;;
     --cli)
         gui_session=false
         ;;
@@ -114,7 +102,6 @@ printf '%s\n' "$$" > "$PIDFILE"
 
 PID=""
 UP_PID=""
-CONTROL=""
 
 cleanup() {
     trap - EXIT INT TERM HUP
@@ -134,14 +121,8 @@ cleanup() {
         "$BIN/tailscale" --socket="$SOCKET" down >/dev/null 2>&1 || true
     fi
 
-    if [ -n "$CONTROL" ]; then
-        rm -f -- "$CONTROL"
-    fi
-
     if [ -n "$PID" ]; then
-        if ! "$ADMIN"; then
-            kill -TERM "$PID" 2>/dev/null || true
-        fi
+        kill -TERM "$PID" 2>/dev/null || true
         wait "$PID" 2>/dev/null || true
     fi
 
@@ -158,45 +139,17 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 echo "[INFO] Käynnistetään Tailscale..."
+DAEMON_ARGS=(--tun=userspace-networking --statedir="$DATA" --socket="$SOCKET")
 if "$ADMIN"; then
-    if [ "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" != "/run/user/$(id -u)" ]; then
-        echo "[VIRHE] Admin-tila vaatii normaalin XDG_RUNTIME_DIR-hakemiston." >&2
-        exit 1
-    fi
-    command -v pkexec >/dev/null || {
-        echo "[VIRHE] Admin-tila vaatii pkexec-komennon (polkit)." >&2
-        exit 1
-    }
-    mkdir -p "$RUNTIME"
-    chmod 700 "$RUNTIME"
-    rm -f -- "$SOCKET"
-    CONTROL="$RUNTIME/session-$$"
-    : > "$CONTROL"
-    echo "[INFO] Admin-tila: Tailscale näkyy käyttöjärjestelmän verkkona."
-    # Root cannot normally enter a user-mounted AppImage FUSE directory. Start
-    # the original AppImage with pkexec so it gets its own root-visible mount.
-    if [ -n "${APPIMAGE:-}" ]; then
-        ADMIN_COMMAND=("$(readlink -f "$APPIMAGE")" --admin-daemon "$(id -u)" "$RUNTIME" "$CONTROL")
-    else
-        ADMIN_COMMAND=("$BIN/toggle-ts-admin" "$(id -u)" "$RUNTIME" "$CONTROL")
-    fi
-    if "$gui_session"; then
-        echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
-        pkexec "${ADMIN_COMMAND[@]}" > "$DATA/tailscaled.log" 2>&1 &
-    else
-        echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
-        pkexec "${ADMIN_COMMAND[@]}" > >(tee "$DATA/tailscaled.log") 2>&1 &
-    fi
+    echo "[INFO] Admin-tila ilman sudoa: SOCKS5-välityspalvelin $SOCKS5_ADDRESS."
+    DAEMON_ARGS+=(--socks5-server="$SOCKS5_ADDRESS")
+fi
+if "$gui_session"; then
+    echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
+    "$BIN/tailscaled" "${DAEMON_ARGS[@]}" > "$DATA/tailscaled.log" 2>&1 &
 else
-    if "$gui_session"; then
-        echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
-        "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
-            > "$DATA/tailscaled.log" 2>&1 &
-    else
-        echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
-        "$BIN/tailscaled" --tun=userspace-networking --statedir="$DATA" --socket="$SOCKET" \
-            > >(tee "$DATA/tailscaled.log") 2>&1 &
-    fi
+    echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
+    "$BIN/tailscaled" "${DAEMON_ARGS[@]}" > >(tee "$DATA/tailscaled.log") 2>&1 &
 fi
 PID=$!
 
@@ -240,9 +193,15 @@ fi
 ip=$("$BIN/tailscale" --socket="$SOCKET" ip -4)
 if "$gui_session"; then
     printf 'TS_CONNECTED=%s\n' "$ip"
+    if "$ADMIN"; then
+        printf 'TS_PROXY=socks5://%s\n' "$SOCKS5_ADDRESS"
+    fi
 else
-    printf '\nYhdistetty Tailscale-verkkoon.\nTailscale-IP-osoite: %s\n\n' "$ip"
-    echo "Katkaise yhteys painamalla Ctrl+C."
+    printf '\nYhdistetty Tailscale-verkkoon.\nTailscale-IP-osoite: %s\n' "$ip"
+    if "$ADMIN"; then
+        printf 'SOCKS5-välityspalvelin: socks5://%s\n' "$SOCKS5_ADDRESS"
+    fi
+    printf '\nKatkaise yhteys painamalla Ctrl+C.\n'
 fi
 
 while kill -0 "$PID" 2>/dev/null; do
