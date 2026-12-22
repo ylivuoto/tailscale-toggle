@@ -23,6 +23,23 @@ AppImage on tarkoitettu 64-bittiselle Debian 13:lle. Kohdekoneessa tarvitaan:
 
 Rustia tai järjestelmänlaajuista Tailscale-asennusta ei tarvita.
 
+Jos hakemistossa `$HOME/.local/bin` ovat suoritettavat `tailscale`- ja
+`tailscaled`-tiedostot, helper käyttää niitä AppImageen pakattujen tiedostojen
+sijasta. Helper vain suorittaa tiedostot eikä kirjoita `$HOME/.local`-hakemistoon.
+Socket, tila ja lokit säilytetään edelleen käyttäjän omassa
+`${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn`-hakemistossa. Tailscaled käynnistetään
+valitsimella `--tun=userspace-networking`, joten sudoa, systemd-palvelua tai
+TUN-verkkolaitetta ei tarvita.
+
+Toisen binäärihakemiston voi valita ympäristömuuttujalla:
+
+```sh
+TOGGLE_TS_TAILSCALE_BIN_DIR=/polku/tailscale/bin ./toggle-ts-x86_64.AppImage
+```
+
+Jos ulkoisessa hakemistossa ei ole molempia ohjelmia eikä ympäristömuuttujaa ole
+asetettu, helper käyttää AppImageen pakattua versiota.
+
 Jos FUSE ei ole käytettävissä, sovelluksen voi käynnistää purkutilassa:
 
 ```sh
@@ -143,7 +160,7 @@ Valmis tiedosto luodaan polkuun:
 dist/toggle-ts-x86_64.AppImage
 ```
 
-`build.sh` käyttää `Cargo.lock`-tiedostossa lukittuja Rust-riippuvuuksia. Se lataa ennalta määritetyt versiot Tailscalesta, `appimagetool`-työkalusta ja AppImagen ajoympäristöstä sekä tarkistaa latausten SHA-256-tarkistussummat. Rakennus tehdään väliaikaisessa hakemistossa, eikä komentosarja käytä projektihakemistossa mahdollisesti olevia vanhoja AppImage-tiedostoja tai purettuja riippuvuuksia.
+`build.sh` käyttää `Cargo.lock`-tiedostossa lukittuja Rust-riippuvuuksia. Se lataa AppImagen varaversioksi ennalta määritetyn Tailscale-version sekä `appimagetool`-työkalun ja AppImagen ajoympäristön ja tarkistaa latausten SHA-256-tarkistussummat. Rakennus tehdään väliaikaisessa hakemistossa, eikä komentosarja käytä projektihakemistossa mahdollisesti olevia vanhoja AppImage-tiedostoja tai purettuja riippuvuuksia.
 
 ### Rakentaminen Podmanilla
 

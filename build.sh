@@ -12,6 +12,7 @@ output=toggle-ts-x86_64.AppImage
 source_appdir=toggle-ts.AppDir
 
 bash -n "$source_appdir/AppRun"
+tests/apprun_test.sh
 mkdir -p dist
 work=$(mktemp -d "$PWD/dist/.build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT

@@ -5,6 +5,21 @@ umask 077
 APPDIR="$(dirname "$(readlink -f "$0")")"
 BIN="$APPDIR/usr/bin"
 
+DEFAULT_TAILSCALE_BIN="$HOME/.local/bin"
+if [ -n "${TOGGLE_TS_TAILSCALE_BIN_DIR:-}" ]; then
+    TAILSCALE_BIN="$TOGGLE_TS_TAILSCALE_BIN_DIR"
+elif [ -x "$DEFAULT_TAILSCALE_BIN/tailscale" ] && [ -x "$DEFAULT_TAILSCALE_BIN/tailscaled" ]; then
+    TAILSCALE_BIN="$DEFAULT_TAILSCALE_BIN"
+else
+    TAILSCALE_BIN="$BIN"
+fi
+if [ ! -x "$TAILSCALE_BIN/tailscale" ] || [ ! -x "$TAILSCALE_BIN/tailscaled" ]; then
+    echo "[VIRHE] Tailscale-ohjelmia ei löytynyt hakemistosta: $TAILSCALE_BIN" >&2
+    exit 1
+fi
+TAILSCALE="$TAILSCALE_BIN/tailscale"
+TAILSCALED="$TAILSCALE_BIN/tailscaled"
+
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn"
 PIDFILE="$DATA/session.pid"
 ADMIN=false
@@ -70,7 +85,7 @@ case "${1:-}" in
         ;;
     --tailscale)
         shift
-        exec "$BIN/tailscale" --socket="$SOCKET" "$@"
+        exec "$TAILSCALE" --socket="$SOCKET" "$@"
         ;;
     --stop)
         mkdir -p "$DATA"
@@ -116,9 +131,9 @@ cleanup() {
 
     if [ -S "$SOCKET" ]; then
         if ! "$ADMIN"; then
-            "$BIN/tailscale" --socket="$SOCKET" serve reset >/dev/null 2>&1 || true
+            "$TAILSCALE" --socket="$SOCKET" serve reset >/dev/null 2>&1 || true
         fi
-        "$BIN/tailscale" --socket="$SOCKET" down >/dev/null 2>&1 || true
+        "$TAILSCALE" --socket="$SOCKET" down >/dev/null 2>&1 || true
     fi
 
     if [ -n "$PID" ]; then
@@ -138,7 +153,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-echo "[INFO] Käynnistetään Tailscale..."
+echo "[INFO] Käynnistetään Tailscale userspace-tilassa..."
+echo "[INFO] Tailscale-ohjelmat: $TAILSCALE_BIN"
 DAEMON_ARGS=(--tun=userspace-networking --statedir="$DATA" --socket="$SOCKET")
 if "$ADMIN"; then
     echo "[INFO] Admin-tila ilman sudoa: SOCKS5-välityspalvelin $SOCKS5_ADDRESS."
@@ -146,10 +162,10 @@ if "$ADMIN"; then
 fi
 if "$gui_session"; then
     echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
-    "$BIN/tailscaled" "${DAEMON_ARGS[@]}" > "$DATA/tailscaled.log" 2>&1 &
+    "$TAILSCALED" "${DAEMON_ARGS[@]}" > "$DATA/tailscaled.log" 2>&1 &
 else
     echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
-    "$BIN/tailscaled" "${DAEMON_ARGS[@]}" > >(tee "$DATA/tailscaled.log") 2>&1 &
+    "$TAILSCALED" "${DAEMON_ARGS[@]}" > >(tee "$DATA/tailscaled.log") 2>&1 &
 fi
 PID=$!
 
@@ -174,7 +190,7 @@ fi
 echo "[INFO] Yhdistetään Tailscale-verkkoon..."
 echo "[INFO] Tunnistaudu tarvittaessa kirjautumislinkistä."
 
-"$BIN/tailscale" --socket="$SOCKET" up \
+"$TAILSCALE" --socket="$SOCKET" up \
     --accept-dns=false \
     --accept-routes=false \
     --ssh=false \
@@ -186,11 +202,11 @@ UP_PID=""
 
 if ! "$ADMIN"; then
     echo "[INFO] Avataan Tailnetiin RustDesk- ja SSH-välitykset..."
-    "$BIN/tailscale" --socket="$SOCKET" serve --yes --bg --tcp=21118 tcp://127.0.0.1:21118
-    "$BIN/tailscale" --socket="$SOCKET" serve --yes --bg --tcp=22 tcp://127.0.0.1:22
+    "$TAILSCALE" --socket="$SOCKET" serve --yes --bg --tcp=21118 tcp://127.0.0.1:21118
+    "$TAILSCALE" --socket="$SOCKET" serve --yes --bg --tcp=22 tcp://127.0.0.1:22
 fi
 
-ip=$("$BIN/tailscale" --socket="$SOCKET" ip -4)
+ip=$("$TAILSCALE" --socket="$SOCKET" ip -4)
 if "$gui_session"; then
     printf 'TS_CONNECTED=%s\n' "$ip"
     if "$ADMIN"; then
