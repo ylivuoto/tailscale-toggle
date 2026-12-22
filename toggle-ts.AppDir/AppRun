@@ -5,20 +5,16 @@ umask 077
 APPDIR="$(dirname "$(readlink -f "$0")")"
 BIN="$APPDIR/usr/bin"
 
-DEFAULT_TAILSCALE_BIN="$HOME/.local/bin"
-if [ -n "${TOGGLE_TS_TAILSCALE_BIN_DIR:-}" ]; then
-    TAILSCALE_BIN="$TOGGLE_TS_TAILSCALE_BIN_DIR"
-elif [ -x "$DEFAULT_TAILSCALE_BIN/tailscale" ] && [ -x "$DEFAULT_TAILSCALE_BIN/tailscaled" ]; then
-    TAILSCALE_BIN="$DEFAULT_TAILSCALE_BIN"
-else
-    TAILSCALE_BIN="$BIN"
-fi
-if [ ! -x "$TAILSCALE_BIN/tailscale" ] || [ ! -x "$TAILSCALE_BIN/tailscaled" ]; then
-    echo "[VIRHE] Tailscale-ohjelmia ei löytynyt hakemistosta: $TAILSCALE_BIN" >&2
+DEFAULT_TAILSCALE_BIN="${HOME:?}/.local/bin"
+TAILSCALE_BIN="${TOGGLE_TS_TAILSCALE_BIN_DIR:-$DEFAULT_TAILSCALE_BIN}"
+if [ ! -x "$TAILSCALE_BIN/tailscale" ]; then
+    echo "[VIRHE] Tailscale-komentoa ei löytynyt hakemistosta: $TAILSCALE_BIN" >&2
     exit 1
 fi
 TAILSCALE="$TAILSCALE_BIN/tailscale"
-TAILSCALED="$TAILSCALE_BIN/tailscaled"
+SOCKET="${TOGGLE_TS_SOCKET:-$HOME/.local/state/tailscale/tailscaled.sock}"
+SYSTEMCTL="${TOGGLE_TS_SYSTEMCTL:-systemctl}"
+SERVICE="${TOGGLE_TS_SERVICE:-tailscaled.service}"
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn"
 PIDFILE="$DATA/session.pid"
@@ -52,23 +48,33 @@ if [ -f "$CONFIG" ]; then
     fi
 fi
 
-SOCKET="$DATA/tailscaled.sock"
-SOCKS5_ADDRESS="127.0.0.1:1055"
+start_user_service() {
+    if ! "$SYSTEMCTL" --user start "$SERVICE"; then
+        echo "[VIRHE] Tailscalen käyttäjäpalvelun käynnistäminen epäonnistui: $SERVICE" >&2
+        return 1
+    fi
+    for _ in {1..150}; do
+        [ -S "$SOCKET" ] && return 0
+        sleep 0.1
+    done
+    echo "[VIRHE] Tailscalen käyttäjäpalvelun socket ei avautunut: $SOCKET" >&2
+    return 1
+}
 
 stop_session() {
-    [ -f "$PIDFILE" ] || return 0
+    [ -f "$PIDFILE" ] || return 1
     pid=$(cat "$PIDFILE" 2>/dev/null || true)
     case "$pid" in
-        ''|*[!0-9]*) rm -f -- "$PIDFILE"; return 0 ;;
+        ''|*[!0-9]*) rm -f -- "$PIDFILE"; return 1 ;;
     esac
     if [ ! -d "/proc/$pid" ]; then
         rm -f -- "$PIDFILE"
-        return 0
+        return 1
     fi
     owner=$(stat -c %u "/proc/$pid" 2>/dev/null || true)
     if [ "$owner" != "$(id -u)" ] || ! tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q '/AppRun'; then
         echo "[VIRHE] Tallennettu istuntoprosessi ei ole toggle-ts." >&2
-        return 1
+        return 2
     fi
     kill -TERM "$pid"
     for _ in {1..100}; do
@@ -76,7 +82,7 @@ stop_session() {
         sleep 0.1
     done
     echo "[VIRHE] Vanha Tailscale-istunto ei sulkeutunut." >&2
-    return 1
+    return 2
 }
 
 case "${1:-}" in
@@ -89,8 +95,19 @@ case "${1:-}" in
         ;;
     --stop)
         mkdir -p "$DATA"
-        stop_session
-        exit
+        if stop_session; then
+            exit 0
+        else
+            status=$?
+            [ "$status" -eq 1 ] || exit "$status"
+        fi
+        if [ -S "$SOCKET" ]; then
+            if ! "$ADMIN"; then
+                "$TAILSCALE" --socket="$SOCKET" serve reset >/dev/null 2>&1 || true
+            fi
+            "$TAILSCALE" --socket="$SOCKET" down
+        fi
+        exit 0
         ;;
     --cli)
         gui_session=false
@@ -110,12 +127,11 @@ chmod 700 "$DATA"
 
 exec 9>"$DATA/session.lock"
 flock -n 9 || {
-    echo "[VIRHE] Tailscale on jo käynnissä."
+    echo "[VIRHE] Tailscale-istunto on jo käynnissä."
     exit 1
 }
 printf '%s\n' "$$" > "$PIDFILE"
 
-PID=""
 UP_PID=""
 
 cleanup() {
@@ -136,11 +152,6 @@ cleanup() {
         "$TAILSCALE" --socket="$SOCKET" down >/dev/null 2>&1 || true
     fi
 
-    if [ -n "$PID" ]; then
-        kill -TERM "$PID" 2>/dev/null || true
-        wait "$PID" 2>/dev/null || true
-    fi
-
     if [ "$(cat "$PIDFILE" 2>/dev/null || true)" = "$$" ]; then
         rm -f -- "$PIDFILE"
     fi
@@ -153,40 +164,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-echo "[INFO] Käynnistetään Tailscale userspace-tilassa..."
-echo "[INFO] Tailscale-ohjelmat: $TAILSCALE_BIN"
-DAEMON_ARGS=(--tun=userspace-networking --statedir="$DATA" --socket="$SOCKET")
-if "$ADMIN"; then
-    echo "[INFO] Admin-tila ilman sudoa: SOCKS5-välityspalvelin $SOCKS5_ADDRESS."
-    DAEMON_ARGS+=(--socks5-server="$SOCKS5_ADDRESS")
-fi
-if "$gui_session"; then
-    echo "[INFO] Lokitiedosto: $DATA/tailscaled.log"
-    "$TAILSCALED" "${DAEMON_ARGS[@]}" > "$DATA/tailscaled.log" 2>&1 &
-else
-    echo "[INFO] Voit katkaista yhteyden painamalla Ctrl+C."
-    "$TAILSCALED" "${DAEMON_ARGS[@]}" > >(tee "$DATA/tailscaled.log") 2>&1 &
-fi
-PID=$!
-
-for i in {1..100}; do
-    [ -S "$SOCKET" ] && break
-    if ! kill -0 "$PID" 2>/dev/null; then
-        wait "$PID" 2>/dev/null || true
-        echo "[VIRHE] Tailscale-prosessi sulkeutui käynnistyksen aikana." >&2
-        if "$gui_session" && [ -s "$DATA/tailscaled.log" ]; then
-            tail -40 "$DATA/tailscaled.log" >&2
-        fi
-        exit 1
-    fi
-    sleep 0.1
-done
-
-if [ ! -S "$SOCKET" ]; then
-    echo "[VIRHE] Tailscalen käynnistäminen epäonnistui."
-    exit 1
-fi
-
+echo "[INFO] Käynnistetään Tailscalen käyttäjäpalvelu..."
+start_user_service
+echo "[INFO] Tailscale-komento: $TAILSCALE"
+echo "[INFO] Tailscale-socket: $SOCKET"
 echo "[INFO] Yhdistetään Tailscale-verkkoon..."
 echo "[INFO] Tunnistaudu tarvittaessa kirjautumislinkistä."
 
@@ -210,21 +191,23 @@ ip=$("$TAILSCALE" --socket="$SOCKET" ip -4)
 if "$gui_session"; then
     printf 'TS_CONNECTED=%s\n' "$ip"
     if "$ADMIN"; then
-        printf 'TS_PROXY=socks5://%s\n' "$SOCKS5_ADDRESS"
+        printf 'TS_PROXY=socks5://127.0.0.1:1055\n'
     fi
 else
     printf '\nYhdistetty Tailscale-verkkoon.\nTailscale-IP-osoite: %s\n' "$ip"
     if "$ADMIN"; then
-        printf 'SOCKS5-välityspalvelin: socks5://%s\n' "$SOCKS5_ADDRESS"
+        printf 'SOCKS5-välityspalvelin: socks5://127.0.0.1:1055\n'
     fi
     printf '\nKatkaise yhteys painamalla Ctrl+C.\n'
 fi
 
-while kill -0 "$PID" 2>/dev/null; do
+while [ -S "$SOCKET" ]; do
     if [ "$PARENT_PID" -gt 1 ] && ! kill -0 "$PARENT_PID" 2>/dev/null; then
         echo "[INFO] Käynnistänyt sovellus sulkeutui."
         exit 0
     fi
     sleep 0.5
 done
-wait "$PID"
+
+echo "[VIRHE] Tailscalen käyttäjäpalvelun socket sulkeutui." >&2
+exit 1

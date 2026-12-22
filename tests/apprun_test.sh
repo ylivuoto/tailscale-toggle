@@ -10,11 +10,7 @@ cat > "$tmp/bin/tailscale" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*"
 EOF
-cat > "$tmp/bin/tailscaled" <<'EOF'
-#!/bin/sh
-exit 0
-EOF
-chmod 500 "$tmp/bin/tailscale" "$tmp/bin/tailscaled"
+chmod 500 "$tmp/bin/tailscale"
 chmod 500 "$tmp/bin"
 
 output=$(
@@ -23,7 +19,7 @@ output=$(
     TOGGLE_TS_TAILSCALE_BIN_DIR="$tmp/bin" \
     toggle-ts.AppDir/AppRun --tailscale status
 )
-expected="--socket=$tmp/data/ts-vpn/tailscaled.sock status"
+expected="--socket=$tmp/home/.local/state/tailscale/tailscaled.sock status"
 if [ "$output" != "$expected" ]; then
     printf 'Unexpected tailscale command:\n%s\n' "$output" >&2
     exit 1

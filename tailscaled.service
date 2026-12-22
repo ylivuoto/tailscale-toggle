@@ -1,0 +1,13 @@
+[Unit]
+Description=Tailscale userspace VPN
+
+[Service]
+Type=simple
+UMask=0077
+ExecStartPre=/usr/bin/mkdir -p %h/.local/state/tailscale
+ExecStart=%h/.local/bin/tailscaled --tun=userspace-networking --state=%h/.local/state/tailscale/tailscaled.state --socket=%h/.local/state/tailscale/tailscaled.sock --socks5-server=127.0.0.1:1055
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,6 +1,6 @@
 # toggle-ts
 
-**toggle-ts** on Debian 13 Trixielle (x86-64) tarkoitettu Tailscale-AppImage. Se käynnistää Tailscalen aina eristetyssä userspace-tilassa, joten järjestelmään ei tarvitse asentaa palvelua eikä käyttäjällä tarvitse olla sudo-oikeuksia. Tukihenkilön admin-tila avaa paikallisen SOCKS5-välityspalvelimen RustDesk- ja SSH-yhteyksiä varten.
+**toggle-ts** on Debian 13 Trixielle (x86-64) tarkoitettu Tailscale-AppImage. Se käyttää käyttäjän omaa `tailscaled.service`-palvelua ja sen userspace-verkkopinoa. Sudoa, järjestelmäpalvelua tai TUN-verkkolaitetta ei tarvita. Tukihenkilön admin-tila käyttää käyttäjäpalvelun paikallista SOCKS5-välityspalvelinta RustDesk- ja SSH-yhteyksiä varten.
 
 Graafinen käyttöliittymä on tehty Rustilla, GTK 4:llä ja libadwaitalla. Yhteys muodostetaan ja katkaistaan yhdellä kytkimellä. Sovellus näyttää myös Tailscalen IPv4-osoitteen ja avaa tarvittaessa kirjautumissivun selaimessa. Ikkunan sulkeminen katkaisee yhteyden.
 
@@ -21,24 +21,38 @@ AppImage on tarkoitettu 64-bittiselle Debian 13:lle. Kohdekoneessa tarvitaan:
 - `flock` paketista `util-linux`
 - selain Tailscaleen kirjautumista varten
 
-Rustia tai järjestelmänlaajuista Tailscale-asennusta ei tarvita.
+Rustia tai järjestelmänlaajuista Tailscale-asennusta ei tarvita. Käyttäjän kotihakemistossa pitää kuitenkin olla:
 
-Jos hakemistossa `$HOME/.local/bin` ovat suoritettavat `tailscale`- ja
-`tailscaled`-tiedostot, helper käyttää niitä AppImageen pakattujen tiedostojen
-sijasta. Helper vain suorittaa tiedostot eikä kirjoita `$HOME/.local`-hakemistoon.
-Socket, tila ja lokit säilytetään edelleen käyttäjän omassa
-`${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn`-hakemistossa. Tailscaled käynnistetään
-valitsimella `--tun=userspace-networking`, joten sudoa, systemd-palvelua tai
-TUN-verkkolaitetta ei tarvita.
-
-Toisen binäärihakemiston voi valita ympäristömuuttujalla:
-
-```sh
-TOGGLE_TS_TAILSCALE_BIN_DIR=/polku/tailscale/bin ./toggle-ts-x86_64.AppImage
+```text
+~/.local/bin/tailscale
+~/.local/bin/tailscaled
+~/.config/systemd/user/tailscaled.service
 ```
 
-Jos ulkoisessa hakemistossa ei ole molempia ohjelmia eikä ympäristömuuttujaa ole
-asetettu, helper käyttää AppImageen pakattua versiota.
+Käyttäjäpalvelu käynnistää `tailscaled`-prosessin valitsimella `--tun=userspace-networking` ja käyttää seuraavia polkuja:
+
+```text
+~/.local/state/tailscale/tailscaled.state
+~/.local/state/tailscale/tailscaled.sock
+```
+
+GitHub-julkaisu sisältää `tailscaled.service`-tiedoston. Kun Tailscale-binäärit ovat paikoillaan, palvelu asennetaan ilman sudoa näin:
+
+```sh
+install -Dm644 tailscaled.service ~/.config/systemd/user/tailscaled.service
+systemctl --user daemon-reload
+systemctl --user enable --now tailscaled.service
+```
+
+Helper käynnistää palvelun tarvittaessa komennolla `systemctl --user start tailscaled.service`, mutta ei asenna tai muokkaa palvelua. Sekä helper että käyttäjäpalvelu käyttävät samoja `~/.local/bin/tailscale`- ja `~/.local/bin/tailscaled`-tiedostoja.
+
+Toisen komentohakemiston tai socketin voi valita ympäristömuuttujilla:
+
+```sh
+TOGGLE_TS_TAILSCALE_BIN_DIR=/polku/tailscale/bin \
+TOGGLE_TS_SOCKET=/polku/tailscaled.sock \
+./toggle-ts-x86_64.AppImage
+```
 
 Jos FUSE ei ole käytettävissä, sovelluksen voi käynnistää purkutilassa:
 
@@ -82,7 +96,7 @@ install -m 600 toggle-ts-admin.conf ~/.config/toggle-ts/config
 
 Vaihtoehtoisesti `toggle-ts-admin.conf` voidaan sijoittaa samaan hakemistoon AppImagen kanssa.
 
-Admin-tila ei käytä `sudo`- tai polkit-oikeuksia eikä luo TUN-verkkoliitäntää. Se avaa vain localhostiin sidotun SOCKS5-palvelimen:
+Admin-tila ei käytä `sudo`- tai polkit-oikeuksia eikä luo TUN-verkkoliitäntää. Käyttäjäpalvelun pitää avata localhostiin sidottu SOCKS5-palvelin:
 
 ```text
 socks5://127.0.0.1:1055
@@ -107,7 +121,7 @@ Kun yhteys on käynnissä graafisessa käyttöliittymässä tai `--cli`-tilassa,
 ./toggle-ts-x86_64.AppImage --tailscale ping 100.x.x.x
 ```
 
-`--tailscale` ei käynnistä uutta `tailscaled`-prosessia. Se välittää komennon jo käynnissä olevalle toggle-ts-istunnolle. Istunnon voi sulkea turvallisesti myös toisesta prosessista komennolla:
+`--tailscale` ei käynnistä uutta `tailscaled`-prosessia. Se välittää komennon käyttäjäpalvelun socketille. Istunnon voi sulkea turvallisesti myös toisesta prosessista komennolla:
 
 ```sh
 ./toggle-ts-x86_64.AppImage --stop
@@ -133,13 +147,13 @@ Host tailscale-remote
 
 Tämän jälkeen yhteys avataan komennolla `ssh tailscale-remote`. AppImagen polku, käyttäjätunnus, IP-osoite ja avaintiedosto pitää vaihtaa omaa ympäristöä vastaaviksi. Nykyinen `--ssh=false` jättää SSH-tunnistautumisen kohdekoneen OpenSSH-palvelimen hoidettavaksi.
 
-Tailscalen pysyvä node-identiteetti ja käyttäjäkohtaiset lokit tallennetaan hakemistoon:
+Tailscalen pysyvä node-identiteetti tallennetaan käyttäjäpalvelun määrittelemään tiedostoon:
 
 ```text
-${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn
+~/.local/state/tailscale/tailscaled.state
 ```
 
-Hakemisto voi sisältää tunnistautumiseen liittyviä tietoja, joten sitä ei pidä jakaa muille. Vanhemmasta versiosta päivittämisen jälkeen Tailscaleen voi joutua kirjautumaan uudelleen.
+Helperin istuntolukko tallennetaan erikseen hakemistoon `${XDG_DATA_HOME:-$HOME/.local/share}/ts-vpn`. Tailscalen tilatiedosto voi sisältää tunnistautumiseen liittyviä tietoja, joten sitä ei pidä jakaa muille.
 
 ## Rakentaminen lähdekoodista
 
@@ -160,7 +174,7 @@ Valmis tiedosto luodaan polkuun:
 dist/toggle-ts-x86_64.AppImage
 ```
 
-`build.sh` käyttää `Cargo.lock`-tiedostossa lukittuja Rust-riippuvuuksia. Se lataa AppImagen varaversioksi ennalta määritetyn Tailscale-version sekä `appimagetool`-työkalun ja AppImagen ajoympäristön ja tarkistaa latausten SHA-256-tarkistussummat. Rakennus tehdään väliaikaisessa hakemistossa, eikä komentosarja käytä projektihakemistossa mahdollisesti olevia vanhoja AppImage-tiedostoja tai purettuja riippuvuuksia.
+`build.sh` käyttää `Cargo.lock`-tiedostossa lukittuja Rust-riippuvuuksia. Se lataa `appimagetool`-työkalun ja AppImagen ajoympäristön sekä tarkistaa niiden SHA-256-tarkistussummat. Tailscale-binäärejä ei pakata AppImageen, vaan sekä `tailscale` että `tailscaled` tulevat käyttäjän `~/.local/bin`-hakemistosta. Rakennus tehdään väliaikaisessa hakemistossa, eikä komentosarja käytä projektihakemistossa mahdollisesti olevia vanhoja AppImage-tiedostoja tai purettuja riippuvuuksia.
 
 ### Rakentaminen Podmanilla
 
@@ -184,6 +198,7 @@ Valmiit versiot julkaistaan projektin GitHub-julkaisuissa. Julkaisun **Assets**-
 - `toggle-ts-x86_64.AppImage`
 - `toggle-ts-x86_64.AppImage.sha256`
 - `toggle-ts-admin.conf` (vain tukihenkilön koneelle)
+- `tailscaled.service` (käyttäjän systemd-palvelu)
 
 Latauksen eheyden voi tarkistaa samassa hakemistossa komennolla:
 
